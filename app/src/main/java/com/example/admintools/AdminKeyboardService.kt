@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -219,7 +220,7 @@ class AdminKeyboardService : InputMethodService() {
 
     private fun onSpcarsClicked(cmd: String) {
         if (cmd.endsWith("3")) {
-            val windowToken = currentInputBinding?.windowToken
+            val windowToken = window?.window?.attributes?.token
             if (windowToken == null) {
                 commitText(cmd)
                 return
@@ -231,7 +232,7 @@ class AdminKeyboardService : InputMethodService() {
                 .setNegativeButton("Отмена", null)
             val dialog = builder.create()
             dialog.window?.attributes?.token = windowToken
-            dialog.window?.setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
+            dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
             dialog.show()
         } else {
             commitText(cmd)
@@ -283,7 +284,7 @@ class AdminKeyboardService : InputMethodService() {
     }
 
     private fun showReasonInput(prefix: String, targetId: String) {
-        val windowToken = currentInputBinding?.windowToken
+        val windowToken = window?.window?.attributes?.token
         if (windowToken == null) {
             commitText("$prefix $targetId ")
             resetPendingState()
@@ -306,7 +307,7 @@ class AdminKeyboardService : InputMethodService() {
             }
             .create()
         dialog.window?.attributes?.token = windowToken
-        dialog.window?.setType(android.view.WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
+        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
         dialog.show()
     }
 
