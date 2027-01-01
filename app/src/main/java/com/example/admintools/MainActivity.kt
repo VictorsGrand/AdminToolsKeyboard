@@ -429,11 +429,17 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun isKeyboardEnabled(): Boolean {
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_INPUT_METHODS)
-            ?: return false
-        return enabled.contains(packageName)
+        private fun isKeyboardEnabled(): Boolean {
+        return try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+            imm.enabledInputMethodList.any { it.packageName == packageName }
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
     }
+
 
     private fun writeUri(uri: Uri, content: String) {
         runCatching {
