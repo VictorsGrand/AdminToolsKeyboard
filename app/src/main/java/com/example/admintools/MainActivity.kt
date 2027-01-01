@@ -261,20 +261,20 @@ class MainActivity : AppCompatActivity() {
             })
         })
 
-        contentContainer.addView(makeSwitch("T9 (автокоррекция)", config.t9Enabled) {
-            config = config.copy(t9Enabled = it)
+        contentContainer.addView(makeSwitch("T9 (автокоррекция)", config.t9Enabled) { enabled ->
+            config = config.copy(t9Enabled = enabled)
             repo.saveConfig(config)
         })
-        contentContainer.addView(makeSwitch("Авторепорт (локальный режим)", config.autoReportToggle) {
-            config = config.copy(autoReportToggle = it)
+        contentContainer.addView(makeSwitch("Авторепорт (локальный режим)", config.autoReportToggle) { enabled ->
+            config = config.copy(autoReportToggle = enabled)
             repo.saveConfig(config)
         })
-        contentContainer.addView(makeSwitch("Автоформа (локальный режим)", config.autoFormToggle) {
-            config = config.copy(autoFormToggle = it)
+        contentContainer.addView(makeSwitch("Автоформа (локальный режим)", config.autoFormToggle) { enabled ->
+            config = config.copy(autoFormToggle = enabled)
             repo.saveConfig(config)
         })
-        contentContainer.addView(makeSwitch("Помощь игроку (локальный режим)", config.playerHelpToggle) {
-            config = config.copy(playerHelpToggle = it)
+        contentContainer.addView(makeSwitch("Помощь игроку (локальный режим)", config.playerHelpToggle) { enabled ->
+            config = config.copy(playerHelpToggle = enabled)
             repo.saveConfig(config)
         })
 
@@ -514,6 +514,4 @@ class MainActivity : AppCompatActivity() {
     private fun makeActionButton(label: String, bgHex: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 11f
-            setTextColor(Color.WHITE)
-          
+           
