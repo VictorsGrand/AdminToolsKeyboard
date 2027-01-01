@@ -514,4 +514,31 @@ class MainActivity : AppCompatActivity() {
     private fun makeActionButton(label: String, bgHex: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
-           
+
+                    textSize = 11f
+        setTextColor(Color.WHITE)
+        background = cardDrawable(bgHex)
+        layoutParams = LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        ).apply { setMargins(4, 4, 4, 4) }
+        setOnClickListener { onClick() }
+    }
+}
+
+private fun makeSwitch(label: String, checked: Boolean, onToggle: (Boolean) -> Unit): Switch {
+    return Switch(this).apply {
+        text = label
+        isChecked = checked
+        setTextColor(Color.WHITE)
+        setPadding(4, 10, 4, 10)
+        setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+    }
+}
+
+private fun cardDrawable(hex: String): GradientDrawable = GradientDrawable().apply {
+    setColor(Color.parseColor(hex))
+    cornerRadius = 16f
+}
+}
