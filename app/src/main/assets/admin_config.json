@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "adminLevel": 4,
+  "ui": {
+    "scalePercent": 100,
+    "backgroundOpacityPercent": 92,
+    "themeId": "classic",
+    "customBackgroundColor": "#0B1020",
+    "customKeyboardColor": "#141A2E",
+    "autoButtonColorsFromBg": true,
+    "showReturnToKeyboardButton": true,
+    "showNumberRowOnClassicKeyboard": true,
+    "enableClipboardInClassicKeyboard": true,
+    "themes": {
+      "classic": {
+        "name": "Классическая (GTAndroid)",
+        "panelBg": "#0A1024",
+        "panelBorder": "#3B82F6",
+        "keyboardBg": "#0E152C",
+        "keyBg": "#182240",
+        "keyAccentBg": "#2563EB",
+        "keyText": "#F8FAFC",
+        "subText": "#94A3B8"
+      },
+      "plum_velvet": {
+        "name": "Сливовый бархат",
+        "panelBg": "#1A1216",
+        "panelBorder": "#9D6B7B",
+        "keyboardBg": "#21161B",
+        "keyBg": "#32232A",
+        "keyAccentBg": "#5A3E4A",
+        "keyText": "#F7EEF2",
+        "subText": "#C7AEBA"
+      },
+      "cyber_cobalt": {
+        "name": "Кибер-кобальт",
+        "panelBg": "#07131F",
+        "panelBorder": "#06B6D4",
+        "keyboardBg": "#0B1B2B",
+        "keyBg": "#132B42",
+        "keyAccentBg": "#0284C7",
+        "keyText": "#ECFEFF",
+        "subText": "#7DD3FC"
+      },
+      "emerald_night": {
+        "name": "Изумрудная ночь",
+        "panelBg": "#071814",
+        "panelBorder": "#10B981",
+        "keyboardBg": "#0C221C",
+        "keyBg": "#15362D",
+        "keyAccentBg": "#059669",
+        "keyText": "#ECFDF5",
+        "subText": "#6EE7B7"
+      },
+      "crimson_forge": {
+        "name": "Багровая кузница",
+        "panelBg": "#1B0B10",
+        "panelBorder": "#F43F5E",
+        "keyboardBg": "#240F16",
+        "keyBg": "#371722",
+        "keyAccentBg": "#BE123C",
+        "keyText": "#FFF1F2",
+        "subText": "#FDA4AF"
+      }
+    }
+  },
+  "permissions": {
+    "promptOnFirstLaunch": true,
+    "requireAccessibilityForEvents": true,
+    "openDownloadedServicesOnClick": true,
+    "showRestrictedSettingsHint": true
+  },
+  "automation": {
+    "useAccessibilityForEvents": true,
+    "useAccessibilityForAutoReport": false,
+    "timezone": "Europe/Moscow",
+    "targetPackages": [],
+    "dedupWindowMs": 5000,
+    "recentOutgoingTtlMs": 20000
+  },
+  "reportWorkflow": {
+    "acceptReplyTemplate": "/pm {reporterId} Приветствую, слежу",
+    "manualGreetingPrefix": "Приветствую, ",
+    "customReplyPrefix": "/pm {reporterId} ",
+    "escalateATemplate": "/a {reporterId} Нужна помощь! {rawText}",
+    "enterSpecOnAccept": true,
+    "dismissOnDeny": true
+  },
+  "permissionsMatrix": {
+    "punish": { "minLevel": 2, "fallback": "/a" },
+    "spec": { "minLevel": 1, "fallback": "/a" },
+    "pos": { "minLevel": 3, "fallback": "/a" },
+    "famwar": { "minLevel": 2, "fallback": "/a" }
+  },
+  "events": [
+    {
+      "id": "evt_1",
+      "title": "Событие",
+      "startTime": "11:00",
+      "endTime": "11:15",
+      "enabled": true,
+      "editable": true,
+      "deletable": true
+    }
+  ],
+  "quickReplies": [
+    "Приветствую, слежу",
+    "Приветствую, уточните ID нарушителя",
+    "Приветствую, передал старшим администраторам",
+    "Приветствую, нарушений не выявлено",
+    "Приветствую, игрок уже наказан",
+    "Приветствую, работаю по вашей жалобе",
+    "Приветствую, напишите жалобу на форум",
+    "Приветствую, не владеем информацией",
+    "Приветствую, выдам транспорт",
+    "Приветствую, заспавню",
+    "Приветствую, телепортирую",
+    "Приветствую, ознакомьтесь с /gps",
+    "Приветствую, прекратите спам в репорт",
+    "Приветствую, приятной игры",
+    "Приветствую, проверяю"
+  ],
+  "famwarCommands": [
+    { "code": "FW-01", "title": "Начало капта", "command": "/fw start", "minLevel": 2 },
+    { "code": "FW-02", "title": "Стоп капт", "command": "/fw stop", "minLevel": 2 },
+    { "code": "FW-03", "title": "Спавн авто", "command": "/respcar", "minLevel": 2 },
+    { "code": "FW-04", "title": "Слежка за зоной", "command": "/fw spec", "minLevel": 2 },
+    { "code": "FW-05", "title": "Варн за отвод", "command": "/warn", "minLevel": 3 },
+    { "code": "FW-06", "title": "Варн за сбив", "command": "/warn", "minLevel": 3 },
+    { "code": "FW-07", "title": "Деморган за ДМ", "command": "/jail", "minLevel": 2 },
+    { "code": "FW-08", "title": "Деморган за СК", "command": "/jail", "minLevel": 2 },
+    { "code": "FW-09", "title": "Деморган за хил в бою", "command": "/jail", "minLevel": 2 },
+    { "code": "FW-10", "title": "Кик за помеху", "command": "/kick", "minLevel": 1 },
+    { "code": "FW-11", "title": "Мут за оск", "command": "/mute", "minLevel": 1 },
+    { "code": "FW-12", "title": "Проверка статов", "command": "/stats", "minLevel": 1 },
+    { "code": "FW-13", "title": "Очистка чата", "command": "/cc", "minLevel": 3 },
+    { "code": "FW-14", "title": "Перезапуск зоны", "command": "/fw reset", "minLevel": 4 },
+    { "code": "FW-15", "title": "Выдача ХП", "command": "/sethp", "minLevel": 2 },
+    { "code": "FW-16", "title": "Запрос в /a", "command": "/a", "minLevel": 1 }
+  ],
+  "teleportCategories": [
+    {
+      "category": "Религиозные и гос. точки",
+      "points": [
+        { "name": "Церковь", "x": 1482.1, "y": -1742.5, "z": 13.5 },
+        { "name": "Мэрия (Gov)", "x": 1481.0, "y": -1771.2, "z": 18.8 },
+        { "name": "Суд", "x": 1152.4, "y": -1769.0, "z": 16.6 }
+      ]
+    },
+    {
+      "category": "Автовокзалы",
+      "points": [
+        { "name": "Вокзал LS", "x": 1765.2, "y": -1894.1, "z": 13.6 },
+        { "name": "Вокзал SF", "x": -1968.4, "y": 116.8, "z": 27.7 },
+        { "name": "Вокзал LV", "x": 2847.9, "y": 1292.3, "z": 11.4 }
+      ]
+    },
+    {
+      "category": "Работы и производство",
+      "points": [
+        { "name": "Лесопилка", "x": -524.8, "y": -187.4, "z": 78.4 },
+        { "name": "Шахта", "x": 593.2, "y": 861.5, "z": -42.5 },
+        { "name": "Завод", "x": 1068.9, "y": -1442.7, "z": 13.6 }
+      ]
+    },
+    {
+      "category": "Транспорт и логистика",
+      "points": [
+        { "name": "База дальнобойщиков", "x": -77.3, "y": -1136.8, "z": 2.1 },
+        { "name": "Автосалон эконом", "x": 2131.6, "y": -1148.2, "z": 24.3 },
+        { "name": "Автосалон премиум", "x": 542.1, "y": -1292.4, "z": 17.2 }
+      ]
+    },
+    {
+      "category": "Силовые структуры",
+      "points": [
+        { "name": "LSPD", "x": 1544.5, "y": -1675.2, "z": 13.6 },
+        { "name": "FBI", "x": -2429.7, "y": 498.1, "z": 30.0 },
+        { "name": "Армия (Зона 51)", "x": 213.4, "y": 1869.8, "z": 13.1 }
+      ]
+    },
+    {
+      "category": "Медицина и СМИ",
+      "points": [
+        { "name": "Больница LS", "x": 1172.8, "y": -1323.9, "z": 15.4 },
+        { "name": "Радиоцентр (СМИ)", "x": 756.4, "y": -1356.2, "z": 13.5 }
+      ]
+    },
+    {
+      "category": "Криминал и капты",
+      "points": [
+        { "name": "Гетто центр", "x": 2495.2, "y": -1688.1, "z": 13.5 },
+        { "name": "FamWar полигон", "x": -1420.5, "y": -295.4, "z": 14.1 }
+      ]
+    },
+    {
+      "category": "Развлечения",
+      "points": [
+        { "name": "Казино", "x": 2024.3, "y": 1007.8, "z": 10.8 },
+        { "name": "Сцена ивентов", "x": 1848.6, "y": -1412.0, "z": 13.6 }
+      ]
+    },
+    {
+      "category": "Служебные точки",
+      "points": [
+        { "name": "Админ-зона", "x": 358.2, "y": 206.4, "z": 1008.4 },
+        { "name": "Спавн новичков", "x": 1219.4, "y": -1812.7, "z": 16.6 }
+      ]
+    }
+  ]
+}
