@@ -21,9 +21,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.security.MessageDigest
-import java.time.Instant
-import java.time.LocalTime
-import java.time.ZoneId
+import java.util.Calendar
+import java.util.TimeZone
 import kotlin.math.max
 import kotlin.math.min
 
@@ -57,8 +56,8 @@ enum class ReportCardAction {
 data class EventWindow(
     val id: String,
     val title: String,
-    val startTime: LocalTime,
-    val endTime: LocalTime,
+    val startMinutesMsk: Int,
+    val endMinutesMsk: Int,
     val enabled: Boolean = true
 )
 
@@ -104,7 +103,7 @@ object ReportActionExecutor {
 }
 
 object ReportBus {
-    private val mskZone: ZoneId = ZoneId.of("Europe/Moscow")
+    private val mskZone: TimeZone = TimeZone.getTimeZone("Europe/Moscow")
     private var reportsList: List<ReportCard> = emptyList()
     private var activeEventWindow: EventWindow? = null
     private var connectedFlag: Boolean = false
@@ -122,10 +121,11 @@ object ReportBus {
         connectedFlag = connected
     }
 
-    fun updateEvents(events: List<EventWindow>, now: Instant = Instant.now()) {
-        val mskTime = now.atZone(mskZone).toLocalTime()
+    fun updateEvents(events: List<EventWindow>, nowMs: Long = System.currentTimeMillis()) {
+        val cal = Calendar.getInstance(mskZone).apply { timeInMillis = nowMs }
+        val minutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         activeEventWindow = events.firstOrNull { evt ->
-            evt.enabled && !mskTime.isBefore(evt.startTime) && !mskTime.isAfter(evt.endTime)
+            evt.enabled && minutes in evt.startMinutesMsk..evt.endMinutesMsk
         }
     }
 
@@ -487,7 +487,7 @@ class AdminKeyboardService : InputMethodService() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             addView(TextView(this@AdminKeyboardService).apply {
                 text = if (active != null) {
-                    "Активное окно (МСК): ${active.title} (${active.startTime}–${active.endTime})"
+                    "Активное окно (МСК): ${active.title}"
                 } else {
                     "Окно событий (МСК): сейчас нет активного события"
                 }
@@ -507,5 +507,4 @@ class AdminKeyboardService : InputMethodService() {
             list.addView(TextView(this).apply {
                 text = "Очередь репортов пуста"
                 setTextColor(activeTheme.subText)
-                textSize = 13f * scale
-                setPadding(dp(
+                t
