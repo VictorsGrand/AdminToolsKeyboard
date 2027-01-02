@@ -1,556 +1,499 @@
 package com.example.admintools
 
-import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
+import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.admin.keyboard.automation.EventAccessibilityService
+import com.admin.keyboard.automation.ReportActionCommand
+import com.admin.keyboard.automation.ReportActionExecutor
+import com.admin.keyboard.automation.ReportBus
+import com.admin.keyboard.automation.ReportCard
+import com.admin.keyboard.automation.ReportCardAction
+import org.json.JSONObject
+import kotlin.math.max
+import kotlin.math.min
+
+enum class AdminTab(val label: String) {
+    ADMIN("АДМИН"),
+    EVENT("СОБЫТИЕ"),
+    FAMWAR("FamWar"),
+    AUTOREPORT("АВТОРЕПОРТ"),
+    QUICK_REPLY("БЫСТРЫЙ ОТВЕТ"),
+    TELEPORT("ТЕЛЕПОРТ")
+}
+
+enum class ClassicMode {
+    RU, EN, SYMBOLS, EXTRA_SYMBOLS, CLIPBOARD
+}
+
+data class ThemePalette(
+    val panelBg: Int,
+    val panelBorder: Int,
+    val keyboardBg: Int,
+    val keyBg: Int,
+    val keyAccentBg: Int,
+    val keyText: Int,
+    val subText: Int
+)
 
 class AdminKeyboardService : InputMethodService() {
 
-    private enum class PendingStep { NONE, ID_ONLY, ID_REASON }
-    private enum class AdminSubMode { COMMANDS, NUMPAD, NAVIGATOR, TELEPORTS }
+    private var activeTab: AdminTab? = null
+    private var showAdminPanelOverlay: Boolean = false
+    private var classicMode: ClassicMode = ClassicMode.RU
+    private var shiftEnabled: Boolean = false
 
-    private var pendingCommandPrefix: String? = null
-    private var pendingStep: PendingStep = PendingStep.NONE
-    private var cachedId: String = ""
+    private var adminLevel: Int = 4
+    private var scalePercent: Int = 100
+    private var opacityPercent: Int = 92
+    private var autoButtonColorsFromBg: Boolean = true
+    private var customBgColor: Int = Color.parseColor("#0B1020")
+    private var customKbColor: Int = Color.parseColor("#141A2E")
+    private var activeTheme: ThemePalette = defaultClassicTheme()
 
-    private var isAdminPanelOpen: Boolean = false
-    private var isRussian: Boolean = true
-    private var isShift: Boolean = false
-    private var currentAdminSubMode: AdminSubMode = AdminSubMode.COMMANDS
+    private val clipboardHistory = ArrayDeque<String>(25)
+    private var specTargetReport: ReportCard? = null
+    private var specTargetId: Int? = null
 
-    private var adminDrawer: LinearLayout? = null
-    private var panelCommands: View? = null
-    private var panelNumpad: View? = null
-    private var panelNavigator: View? = null
-    private var panelTeleports: View? = null
-    private var panelRu: View? = null
-    private var panelEn: View? = null
-    private var adminToggleButton: Button? = null
-    private var langToggleButton: Button? = null
-    private var shiftButtons = mutableListOf<Button>()
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var clipboardManager: ClipboardManager
 
-    private var numpadBufferView: TextView? = null
-    private var numpadHintView: TextView? = null
-    private var numpadBuffer: String = ""
+    private val reportReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == EventAccessibilityService.ACTION_REPORTS_UPDATED) {
+                renderUi()
+            }
+        }
+    }
 
-    private val ruRows = listOf(
-        listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х", "ъ"),
-        listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э"),
-        listOf("я", "ч", "с", "м", "и", "т", "ь", "б", "ю")
-    )
+    private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClipboardItem()
+        if (classicMode == ClassicMode.CLIPBOARD && ::rootContainer.isInitialized) {
+            renderUi()
+        }
+    }
 
-    private val enRows = listOf(
-        listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
-        listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
-        listOf("z", "x", "c", "v", "b", "n", "m")
-    )
+    override fun onCreate() {
+        super.onCreate()
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboardManager.addPrimaryClipChangedListener(primaryClipListener)
+        loadConfigFromAssets()
+        captureClipboardItem()
 
-    private val navigatorItems = listOf(
-        "1. Репорт / Жалобы" to "/pm ",
-        "1.1. Оффтоп" to "Оффтоп в репорт.",
-        "2. Транспорт" to "/spcar ",
-        "3. Нарушения" to "/mute ",
-        "Чат админов" to "/a ",
-        "Ответ игроку" to "/pm "
-    )
-
-    private val teleportPoints = listOf(
-        "Спавн 1" to "/pos 0 0 0",
-        "Автосалон" to "/pos 550 -1200 15",
-        "Мэрия" to "/pos 1480 -1770 14",
-        "Больница" to "/pos 1175 -1325 14"
-    )
+        val filter = IntentFilter(EventAccessibilityService.ACTION_REPORTS_UPDATED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(reportReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(reportReceiver, filter)
+        }
+    }
 
     override fun onCreateInputView(): View {
-        val root = LinearLayout(this).apply {
+        rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(10, 10, 10, 10)
-            setBackgroundColor(Color.parseColor("#FF8C00"))
-            isClickable = true
-        }
-
-        // Верхняя строка: кнопка "Админ панель", язык RU/EN и Backspace
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        adminToggleButton = makeStyledButton(
-            label = "Админ панель",
-            bgColor = "#B84A00",
-            textColor = Color.WHITE,
-            weight = 2f
-        ) {
-            isAdminPanelOpen = !isAdminPanelOpen
-            updateAdminPanelVisibility()
-        }
-
-        langToggleButton = makeStyledButton(
-            label = "EN",
-            bgColor = "#D96B00",
-            textColor = Color.WHITE,
-            weight = 0.8f
-        ) {
-            isRussian = !isRussian
-            updateLanguageVisibility()
-        }
-
-        val backspaceBtn = makeStyledButton(
-            label = "⌫",
-            bgColor = "#D96B00",
-            textColor = Color.WHITE,
-            weight = 0.8f
-        ) {
-            deleteChar()
-        }
-
-        topBar.addView(adminToggleButton)
-        topBar.addView(langToggleButton)
-        topBar.addView(backspaceBtn)
-        root.addView(topBar)
-
-        // Раскрывающаяся админ-панель (по умолчанию скрыта)
-        adminDrawer = buildAdminDrawer().apply {
-            visibility = View.GONE
-        }
-        root.addView(adminDrawer)
-
-        // Обычные клавиатуры: RU и EN
-        panelRu = buildQwertyPanel(ruRows)
-        panelEn = buildQwertyPanel(enRows).apply {
-            visibility = View.GONE
-        }
-        root.addView(panelRu)
-        root.addView(panelEn)
-
-        updateLanguageVisibility()
-        updateAdminPanelVisibility()
-        return root
-    }
-
-    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        super.onStartInputView(info, restarting)
-        resetPendingState()
-    }
-
-    private fun updateAdminPanelVisibility() {
-        adminDrawer?.visibility = if (isAdminPanelOpen) View.VISIBLE else View.GONE
-        adminToggleButton?.text = if (isAdminPanelOpen) "Скрыть админ панель" else "Админ панель"
-        adminToggleButton?.background = makeButtonDrawable(
-            if (isAdminPanelOpen) "#7A2E00" else "#B84A00"
-        )
-    }
-
-    private fun updateLanguageVisibility() {
-        panelRu?.visibility = if (isRussian) View.VISIBLE else View.GONE
-        panelEn?.visibility = if (!isRussian) View.VISIBLE else View.GONE
-        langToggleButton?.text = if (isRussian) "EN" else "RU"
-    }
-
-    private fun buildAdminDrawer(): LinearLayout {
-        val drawer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 8, 0, 8)
-            background = makeButtonDrawable("#E67300")
-        }
-
-        val subTabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        subTabs.addView(makeStyledButton("Команды", "#B84A00", Color.WHITE, 1f) {
-            switchAdminSubMode(AdminSubMode.COMMANDS)
-        })
-        subTabs.addView(makeStyledButton("ID / Pad", "#B84A00", Color.WHITE, 1f) {
-            switchAdminSubMode(AdminSubMode.NUMPAD)
-        })
-        subTabs.addView(makeStyledButton("Навигатор", "#B84A00", Color.WHITE, 1f) {
-            switchAdminSubMode(AdminSubMode.NAVIGATOR)
-        })
-        subTabs.addView(makeStyledButton("ТП /pos", "#B84A00", Color.WHITE, 1f) {
-            switchAdminSubMode(AdminSubMode.TELEPORTS)
-        })
-        drawer.addView(subTabs)
-
-        panelCommands = buildCommandsPanel()
-        panelNumpad = buildNumpadPanel()
-        panelNavigator = buildListPanel(navigatorItems)
-        panelTeleports = buildListPanel(teleportPoints)
-
-        drawer.addView(panelCommands)
-        drawer.addView(panelNumpad)
-        drawer.addView(panelNavigator)
-        drawer.addView(panelTeleports)
-
-        switchAdminSubMode(AdminSubMode.COMMANDS)
-        return drawer
-    }
-
-    private fun switchAdminSubMode(mode: AdminSubMode) {
-        currentAdminSubMode = mode
-        panelCommands?.visibility = if (mode == AdminSubMode.COMMANDS) View.VISIBLE else View.GONE
-        panelNumpad?.visibility = if (mode == AdminSubMode.NUMPAD) View.VISIBLE else View.GONE
-        panelNavigator?.visibility = if (mode == AdminSubMode.NAVIGATOR) View.VISIBLE else View.GONE
-        panelTeleports?.visibility = if (mode == AdminSubMode.TELEPORTS) View.VISIBLE else View.GONE
-    }
-
-    private fun buildCommandsPanel(): View {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 4)
-        }
-
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("/slap", "/spcar", "/fixcar", "/stats", "/tempfrac").forEach { cmd ->
-            row1.addView(makeStyledButton(cmd, "#FFA733", Color.BLACK, 1f) {
-                onCommandClicked(cmd)
-            })
-        }
-        container.addView(row1)
-
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("/spcars 1", "/spcars 2", "/spcars 3").forEach { cmd ->
-            val bg = if (cmd.endsWith("3")) "#C62828" else "#FFA733"
-            val fg = if (cmd.endsWith("3")) Color.WHITE else Color.BLACK
-            row2.addView(makeStyledButton(cmd, bg, fg, 1f) {
-                onSpcarsClicked(cmd)
-            })
-        }
-        container.addView(row2)
-
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("/kick", "/mute", "/jail", "/warn", "/ban").forEach { cmd ->
-            row3.addView(makeStyledButton(cmd, "#FFA733", Color.BLACK, 1f) {
-                onPunishmentClicked(cmd)
-            })
-        }
-        container.addView(row3)
-
-        return container
-    }
-
-    private fun buildNumpadPanel(): View {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 4)
-        }
-
-        numpadHintView = TextView(this).apply {
-            text = "Введите ID игрока"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-        }
-        numpadBufferView = TextView(this).apply {
-            text = ""
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(0, 2, 0, 6)
-        }
-        container.addView(numpadHintView)
-        container.addView(numpadBufferView)
-
-        val rows = listOf(
-            listOf("1", "2", "3"),
-            listOf("4", "5", "6"),
-            listOf("7", "8", "9"),
-            listOf("Очист", "0", "OK")
-        )
-
-        rows.forEach { rowKeys ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            rowKeys.forEach { key ->
-                row.addView(makeStyledButton(key, "#FFB84D", Color.BLACK, 1f) {
-                    onNumpadKey(key)
-                })
-            }
-            container.addView(row)
-        }
-        return container
-    }
-
-    private fun buildListPanel(items: List<Pair<String, String>>): View {
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                220
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 4)
-        }
-        items.chunked(2).forEach { pair ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            pair.forEach { (title, textToCommit) ->
-                row.addView(makeStyledButton(title, "#FFB84D", Color.BLACK, 1f) {
-                    commitText(textToCommit)
-                })
+        renderUi()
+        return rootContainer
+    }
+
+    override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        loadConfigFromAssets()
+        captureClipboardItem()
+        renderUi()
+    }
+
+    override fun onDestroy() {
+        clipboardManager.removePrimaryClipChangedListener(primaryClipListener)
+        runCatching { unregisterReceiver(reportReceiver) }
+        super.onDestroy()
+    }
+
+    private fun loadConfigFromAssets() {
+        runCatching {
+            val raw = assets.open("admin_config.json").bufferedReader().use { it.readText() }
+            val json = JSONObject(raw)
+            adminLevel = json.optInt("adminLevel", 4)
+            val ui = json.optJSONObject("ui") ?: return
+            scalePercent = ui.optInt("scalePercent", 100).coerceIn(50, 200)
+            opacityPercent = ui.optInt("backgroundOpacityPercent", 92).coerceIn(0, 100)
+            autoButtonColorsFromBg = ui.optBoolean("autoButtonColorsFromBg", true)
+
+            customBgColor = parseColorSafe(ui.optString("customBackgroundColor", "#0B1020"), Color.parseColor("#0B1020"))
+            customKbColor = parseColorSafe(ui.optString("customKeyboardColor", "#141A2E"), Color.parseColor("#141A2E"))
+
+            val themeId = ui.optString("themeId", "classic")
+            val themesObj = ui.optJSONObject("themes")
+            val themeObj = themesObj?.optJSONObject(themeId) ?: themesObj?.optJSONObject("classic")
+
+            val basePalette = if (themeObj != null) {
+                ThemePalette(
+                    panelBg = parseColorSafe(themeObj.optString("panelBg"), Color.parseColor("#0A1024")),
+                    panelBorder = parseColorSafe(themeObj.optString("panelBorder"), Color.parseColor("#3B82F6")),
+                    keyboardBg = parseColorSafe(themeObj.optString("keyboardBg"), Color.parseColor("#0E152C")),
+                    keyBg = parseColorSafe(themeObj.optString("keyBg"), Color.parseColor("#182240")),
+                    keyAccentBg = parseColorSafe(themeObj.optString("keyAccentBg"), Color.parseColor("#2563EB")),
+                    keyText = parseColorSafe(themeObj.optString("keyText"), Color.WHITE),
+                    subText = parseColorSafe(themeObj.optString("subText"), Color.LTGRAY)
+                )
+            } else {
+                defaultClassicTheme()
             }
-            container.addView(row)
+
+            activeTheme = if (autoButtonColorsFromBg && themeId != "classic") {
+                deriveAutoPalette(customBgColor, customKbColor, basePalette.panelBorder)
+            } else {
+                basePalette
+            }
         }
-        scroll.addView(container)
+    }
+
+    private fun deriveAutoPalette(bg: Int, kb: Int, border: Int): ThemePalette {
+        val keyBg = shiftLuminance(kb, if (isDark(kb)) 0.10f else -0.10f)
+        val keyAccent = shiftLuminance(bg, if (isDark(bg)) 0.24f else -0.22f)
+        val keyText = if (isDark(keyBg)) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
+        val subText = if (isDark(kb)) Color.parseColor("#94A3B8") else Color.parseColor("#475569")
+        return ThemePalette(
+            panelBg = bg,
+            panelBorder = border,
+            keyboardBg = kb,
+            keyBg = keyBg,
+            keyAccentBg = keyAccent,
+            keyText = keyText,
+            subText = subText
+        )
+    }
+
+    private fun isDark(color: Int): Boolean {
+        val lum = (0.2126 * Color.red(color) + 0.7152 * Color.green(color) + 0.0722 * Color.blue(color)) / 255.0
+        return lum < 0.5
+    }
+
+    private fun shiftLuminance(color: Int, delta: Float): Int {
+        val r = (Color.red(color) + (255 * delta)).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) + (255 * delta)).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) + (255 * delta)).toInt().coerceIn(0, 255)
+        return Color.argb(Color.alpha(color), r, g, b)
+    }
+
+    private fun renderUi() {
+        rootContainer.removeAllViews()
+        val scale = scalePercent / 100f
+        val alpha = (opacityPercent / 100f * 255f).toInt().coerceIn(0, 255)
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(withAlpha(activeTheme.panelBg, alpha))
+                setStroke(dp(2), activeTheme.panelBorder)
+                cornerRadius = dp(14).toFloat()
+            }
+        }
+
+        shell.addView(buildTopTabBar(scale))
+
+        if (specTargetId != null) {
+            shell.addView(buildSpecControlBar(scale))
+        }
+
+        when {
+            showAdminPanelOverlay -> shell.addView(buildAdminTabContent(scale))
+            activeTab != null -> shell.addView(buildTabContent(activeTab!!, scale))
+            else -> shell.addView(buildClassicKeyboard(scale, alpha))
+        }
+
+        if (activeTab != null || showAdminPanelOverlay) {
+            shell.addView(buildReturnToKeyboardButton(scale))
+        }
+
+        rootContainer.addView(shell)
+    }
+
+    private fun buildTopTabBar(scale: Float): View {
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(6))
+        }
+
+        val repCount = ReportBus.reports.value.size
+        val badge = TextView(this).apply {
+            text = "РЕП. $repCount"
+            setTextColor(activeTheme.keyText)
+            textSize = 11f * scale
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = pillDrawable(activeTheme.keyAccentBg, activeTheme.panelBorder)
+        }
+        row.addView(badge, marginParams(end = 6))
+
+        AdminTab.entries.forEach { tab ->
+            val selected = (tab == AdminTab.ADMIN && showAdminPanelOverlay) || (activeTab == tab)
+            val btn = Button(this).apply {
+                text = tab.label
+                isAllCaps = false
+                textSize = 11f * scale
+                setTextColor(activeTheme.keyText)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = pillDrawable(
+                    if (selected) activeTheme.keyAccentBg else activeTheme.keyBg,
+                    activeTheme.panelBorder
+                )
+                setOnClickListener {
+                    if (tab == AdminTab.ADMIN) {
+                        showAdminPanelOverlay = !showAdminPanelOverlay
+                        activeTab = null
+                    } else {
+                        showAdminPanelOverlay = false
+                        activeTab = if (activeTab == tab) null else tab
+                    }
+                    renderUi()
+                }
+            }
+            row.addView(btn, marginParams(end = 6))
+        }
+
+        scroll.addView(row)
         return scroll
     }
 
-    private fun buildQwertyPanel(rows: List<List<String>>): View {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 6, 0, 0)
-        }
-
-        rows.forEachIndexed { index, chars ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
-
-            if (index == 2) {
-                val shiftBtn = makeStyledButton("⇧", "#D96B00", Color.WHITE, 1.4f) {
-                    isShift = !isShift
-                    refreshShiftLabels()
-                }
-                shiftButtons.add(shiftBtn)
-                row.addView(shiftBtn)
-            }
-
-            chars.forEach { ch ->
-                val btn = makeStyledButton(ch, "#FFB84D", Color.BLACK, 1f) {
-                    val out = if (isShift) ch.uppercase() else ch
-                    commitText(out)
-                    if (isShift) {
-                        isShift = false
-                        refreshShiftLabels()
-                    }
-                }
-                btn.tag = ch
-                row.addView(btn)
-            }
-
-            if (index == 2) {
-                row.addView(makeStyledButton("?", "#D96B00", Color.WHITE, 1.2f) {
-                    commitText("?")
-                })
-            }
-
-            container.addView(row)
-        }
-
-        val bottomRow = LinearLayout(this).apply {
+    private fun buildSpecControlBar(scale: Float): View {
+        val id = specTargetId ?: return View(this)
+        val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 4, 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = pillDrawable(Color.parseColor("#1E1B4B"), Color.parseColor("#8B5CF6"))
         }
-        bottomRow.addView(makeStyledButton("/", "#D96B00", Color.WHITE, 0.8f) { commitText("/") })
-        bottomRow.addView(makeStyledButton(",", "#D96B00", Color.WHITE, 0.8f) { commitText(", ") })
-        bottomRow.addView(makeStyledButton("Пробел", "#FFA733", Color.BLACK, 3.2f) { commitText(" ") })
-        bottomRow.addView(makeStyledButton(".", "#D96B00", Color.WHITE, 0.8f) { commitText(".") })
-        bottomRow.addView(makeStyledButton("Enter", "#B84A00", Color.WHITE, 1.3f) { sendEnter() })
-        container.addView(bottomRow)
-
-        refreshShiftLabels()
-        return container
-    }
-
-    private fun refreshShiftLabels() {
-        shiftButtons.forEach { btn ->
-            btn.background = makeButtonDrawable(if (isShift) "#7A2E00" else "#D96B00")
+        val label = TextView(this).apply {
+            text = "СПЕК ID $id"
+            setTextColor(Color.WHITE)
+            textSize = 12f * scale
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        listOfNotNull(panelRu, panelEn).forEach { panel ->
-            if (panel is LinearLayout) {
-                updateButtonsCaseRecursive(panel)
+        val replyBtn = Button(this).apply {
+            text = "Приветствую, "
+            isAllCaps = false
+            textSize = 11f * scale
+            setOnClickListener {
+                val repId = specTargetReport?.reporterId ?: id
+                commitCommand("/pm $repId Приветствую, ", pressEnter = false)
             }
         }
-    }
-
-    private fun updateButtonsCaseRecursive(view: View) {
-        if (view is Button && view.tag is String) {
-            val base = view.tag as String
-            view.text = if (isShift) base.uppercase() else base.lowercase()
-        } else if (view is LinearLayout) {
-            for (i in 0 until view.childCount) {
-                updateButtonsCaseRecursive(view.getChildAt(i))
+        val exitBtn = Button(this).apply {
+            text = "Выйти"
+            isAllCaps = false
+            textSize = 11f * scale
+            setOnClickListener {
+                commitCommand("/spoff", pressEnter = true)
+                specTargetId = null
+                specTargetReport = null
+                renderUi()
             }
+        }
+        bar.addView(label)
+        bar.addView(replyBtn, marginParams(end = 6))
+        bar.addView(exitBtn)
+        return bar.also {
+            (it.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin = dp(6)
         }
     }
 
-    private fun makeStyledButton(
-        label: String,
-        bgColor: String,
-        textColor: Int,
-        weight: Float,
-        onClick: () -> Unit
-    ): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 12f
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(4, 14, 4, 14)
-            setTextColor(textColor)
-            background = makeButtonDrawable(bgColor)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
-                setMargins(3, 3, 3, 3)
-            }
-            setOnClickListener { onClick() }
+    private fun buildTabContent(tab: AdminTab, scale: Float): View {
+        return when (tab) {
+            AdminTab.AUTOREPORT -> buildAutoReportPanel(scale)
+            AdminTab.EVENT -> buildEventPanel(scale)
+            AdminTab.TELEPORT -> buildTeleportPanel(scale)
+            AdminTab.QUICK_REPLY -> buildQuickReplyPanel(scale)
+            AdminTab.FAMWAR -> buildFamWarPanel(scale)
+            AdminTab.ADMIN -> buildAdminTabContent(scale)
         }
     }
 
-    private fun makeButtonDrawable(hexColor: String): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(Color.parseColor(hexColor))
-            cornerRadius = 14f
+    private fun buildAdminTabContent(scale: Float): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            addView(TextView(this@AdminKeyboardService).apply {
+                text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%"
+                setTextColor(activeTheme.keyText)
+                textSize = 13f * scale
+            })
+            addView(TextView(this@AdminKeyboardService).apply {
+                val connected = ReportBus.serviceConnected.value
+                text = "Спецвозможности (СОБЫТИЕ): ${if (connected) "активны" else "отключены"}"
+                setTextColor(if (connected) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
+                textSize = 12f * scale
+            })
         }
     }
 
-    private fun onCommandClicked(cmd: String) {
-        when (cmd) {
-            "/tempfrac" -> commitText("/tempfrac")
-            else -> {
-                pendingCommandPrefix = cmd
-                pendingStep = PendingStep.ID_ONLY
-                numpadBuffer = ""
-                numpadHintView?.text = "ID для $cmd"
-                numpadBufferView?.text = ""
-                switchAdminSubMode(AdminSubMode.NUMPAD)
-            }
-        }
-    }
-
-    private fun onSpcarsClicked(cmd: String) {
-        if (cmd.endsWith("3")) {
-            val windowToken = window?.window?.attributes?.token
-            if (windowToken == null) {
-                commitText(cmd)
-                return
-            }
-            val dialog = AlertDialog.Builder(this)
-                .setTitle("Подтверждение")
-                .setMessage("Выполнить /spcars 3 (респавн всего транспорта)?")
-                .setPositiveButton("Да") { _, _ -> commitText(cmd) }
-                .setNegativeButton("Отмена", null)
-                .create()
-            dialog.window?.attributes?.token = windowToken
-            dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
-            dialog.show()
-        } else {
-            commitText(cmd)
-        }
-    }
-
-    private fun onPunishmentClicked(cmd: String) {
-        pendingCommandPrefix = cmd
-        pendingStep = PendingStep.ID_REASON
-        cachedId = ""
-        numpadBuffer = ""
-        numpadHintView?.text = "ID для $cmd"
-        numpadBufferView?.text = ""
-        switchAdminSubMode(AdminSubMode.NUMPAD)
-    }
-
-    private fun onNumpadKey(key: String) {
-        when (key) {
-            "Очист" -> {
-                numpadBuffer = ""
-                numpadBufferView?.text = ""
-            }
-            "OK" -> {
-                val value = numpadBuffer.trim()
-                if (value.isEmpty()) return
-                val prefix = pendingCommandPrefix ?: return
-                when (pendingStep) {
-                    PendingStep.ID_ONLY -> {
-                        commitText("$prefix $value")
-                        resetPendingState()
-                        switchAdminSubMode(AdminSubMode.COMMANDS)
-                    }
-                    PendingStep.ID_REASON -> {
-                        cachedId = value
-                        showReasonInput(prefix, cachedId)
-                    }
-                    PendingStep.NONE -> {
-                        commitText(value)
-                        numpadBuffer = ""
-                        numpadBufferView?.text = ""
-                    }
+    private fun buildEventPanel(scale: Float): View {
+        val active = ReportBus.activeEvent.value
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            addView(TextView(this@AdminKeyboardService).apply {
+                text = if (active != null) {
+                    "Активное окно (МСК): ${active.title} (${active.startTime}–${active.endTime})"
+                } else {
+                    "Окно событий (МСК): сейчас нет активного события"
                 }
-            }
-            else -> {
-                numpadBuffer += key
-                numpadBufferView?.text = numpadBuffer
-            }
+                setTextColor(activeTheme.keyText)
+                textSize = 13f * scale
+            })
         }
     }
 
-    private fun showReasonInput(prefix: String, targetId: String) {
-        val windowToken = window?.window?.attributes?.token
-        if (windowToken == null) {
-            commitText("$prefix $targetId ")
-            resetPendingState()
-            switchAdminSubMode(AdminSubMode.COMMANDS)
-            return
+    private fun buildAutoReportPanel(scale: Float): View {
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(250)
+            )
         }
-        val input = EditText(this).apply { hint = "Причина" }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("$prefix $targetId")
-            .setView(input)
-            .setPositiveButton("Вставить") { _, _ ->
-                val reason = input.text?.toString()?.trim().orEmpty()
-                commitText(if (reason.isEmpty()) "$prefix $targetId" else "$prefix $targetId $reason")
-                resetPendingState()
-                switchAdminSubMode(AdminSubMode.COMMANDS)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val reports = ReportBus.reports.value
+
+        if (reports.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Очередь репортов пуста"
+                setTextColor(activeTheme.subText)
+                textSize = 13f * scale
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+        } else {
+            reports.take(10).forEach { report ->
+                list.addView(buildReportCard(report, scale))
             }
-            .setNegativeButton("Отмена") { _, _ ->
-                resetPendingState()
-                switchAdminSubMode(AdminSubMode.COMMANDS)
+        }
+        scroll.addView(list)
+        return scroll
+    }
+
+    private fun buildReportCard(report: ReportCard, scale: Float): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = pillDrawable(activeTheme.keyBg, activeTheme.panelBorder)
+            layoutParams = marginParams(bottom = 8)
+        }
+
+        val header = TextView(this).apply {
+            val nickPart = report.reporterNick?.let { "$it[${report.reporterId ?: "?"}]" } ?: "ID ${report.reporterId ?: "?"}"
+            text = "$nickPart: ${report.rawText}"
+            setTextColor(activeTheme.keyText)
+            textSize = 12f * scale
+        }
+        card.addView(header, marginParams(bottom = 6))
+
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(actionBtn("Принять", Color.parseColor("#16A34A"), scale) {
+            executeReportAction(report, ReportCardAction.ACCEPT)
+        }, weightParams(end = 4))
+        row1.addView(actionBtn("Отказать", Color.parseColor("#DC2626"), scale) {
+            executeReportAction(report, ReportCardAction.DENY)
+        }, weightParams(end = 4))
+        row1.addView(actionBtn("/a", Color.parseColor("#EA580C"), scale) {
+            executeReportAction(report, ReportCardAction.ESCALATE_A)
+        }, weightParams())
+        card.addView(row1, marginParams(bottom = 4))
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(actionBtn("Свой ответ", Color.parseColor("#DB2777"), scale) {
+            executeReportAction(report, ReportCardAction.CUSTOM_REPLY)
+        }, weightParams(end = 4))
+        if (report.offenderId != null) {
+            row2.addView(actionBtn("Следить за ${report.offenderId}", Color.parseColor("#9333EA"), scale) {
+                executeReportAction(report, ReportCardAction.TRACK_OFFENDER)
+            }, weightParams())
+        }
+        card.addView(row2)
+        return card
+    }
+
+    private fun executeReportAction(report: ReportCard, action: ReportCardAction) {
+        val commands = ReportActionExecutor.buildCommands(report, action)
+        commands.forEach { cmd ->
+            when (cmd) {
+                is ReportActionCommand.CommitText -> commitCommand(cmd.text, cmd.pressEnter)
+                is ReportActionCommand.EnterSpecWithPanel -> {
+                    specTargetId = cmd.targetId
+                    specTargetReport = cmd.report
+                    commitCommand("/sp ${cmd.targetId}", pressEnter = true)
+                    ReportBus.removeReport(report.id)
+                }
+                is ReportActionCommand.DismissReport -> ReportBus.removeReport(cmd.reportId)
             }
-            .create()
-        dialog.window?.attributes?.token = windowToken
-        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG)
-        dialog.show()
-    }
-
-    private fun commitText(text: String) {
-        val ic = currentInputConnection
-        if (ic == null) {
-            Toast.makeText(this, "Поле ввода не активно", Toast.LENGTH_SHORT).show()
-            return
         }
-        ic.commitText(text, 1)
+        renderUi()
     }
 
-    private fun deleteChar() {
-        val ic = currentInputConnection ?: return
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
-    }
-
-    private fun sendEnter() {
-        val ic = currentInputConnection ?: return
-        val imeAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: 0
-        if (imeAction != EditorInfo.IME_ACTION_NONE && imeAction != EditorInfo.IME_ACTION_UNSPECIFIED) {
-            ic.performEditorAction(imeAction)
-            return
+    private fun buildQuickReplyPanel(scale: Float): View {
+        val replies = listOf(
+            "Приветствую, слежу",
+            "Приветствую, уточните ID нарушителя",
+            "Приветствую, передал старшим администраторам",
+            "Приветствую, нарушений не выявлено",
+            "Приветствую, игрок уже наказан"
+        )
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
+            addView(LinearLayout(this@AdminKeyboardService).apply {
+                orientation = LinearLayout.VERTICAL
+                replies.forEach { phrase ->
+                    addView(actionBtn(phrase, activeTheme.keyBg, scale) {
+                        commitCommand(phrase, pressEnter = false)
+                    }, marginParams(bottom = 6))
+                }
+            })
         }
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
     }
 
-    private fun resetPendingState() {
-        pendingCommandPrefix = null
-        pendingStep = PendingStep.NONE
-        cachedId = ""
-        numpadBuffer = ""
-        numpadBufferView?.text = ""
-        numpadHintView?.text = "Введите ID игрока"
+    private fun buildFamWarPanel(scale: Float): View {
+        val items = listOf(
+            "FW-01 Начало капта" to "/fw start",
+            "FW-02 Стоп капт" to "/fw stop",
+            "FW-03 Спавн авто" to "/respcar",
+            "FW-04 Слежка за зоной" to "/fw spec"
+        )
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
+            addView(LinearLayout(this@AdminKeyboardService).apply {
+                orientation = LinearLayout.VERTICAL
+                items.forEach { (title, cmd) ->
+                    addView(actionBtn(title, activeTheme.keyBg, scale) {
+                        commitCommand(cmd, pressEnter = true)
+                    }, marginParams(bottom = 6))
+                }
+            })
+        }
     }
-}
+
+    private fun buildTeleportPanel(scale: Float): View {
+        val points = listOf(
+            "Церковь" to "/pos 1482.1 -1742.5 13.5",
+            "Мэр
