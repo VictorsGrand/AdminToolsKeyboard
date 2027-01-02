@@ -13,19 +13,17 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
-import com.admin.keyboard.automation.EventAccessibilityService
-import com.admin.keyboard.automation.ReportActionCommand
-import com.admin.keyboard.automation.ReportActionExecutor
-import com.admin.keyboard.automation.ReportBus
-import com.admin.keyboard.automation.ReportCard
-import com.admin.keyboard.automation.ReportCardAction
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 import kotlin.math.max
 import kotlin.math.min
 
@@ -42,6 +40,154 @@ enum class ClassicMode {
     RU, EN, SYMBOLS, EXTRA_SYMBOLS, CLIPBOARD
 }
 
+enum class ReportPriority {
+    EVENT_WINDOW,
+    OFFENDER_ID,
+    STANDARD
+}
+
+enum class ReportCardAction {
+    ACCEPT,
+    DENY,
+    ESCALATE_A,
+    CUSTOM_REPLY,
+    TRACK_OFFENDER
+}
+
+data class EventWindow(
+    val id: String,
+    val title: String,
+    val startTime: LocalTime,
+    val endTime: LocalTime,
+    val enabled: Boolean = true
+)
+
+data class ReportCard(
+    val id: String,
+    val timestamp: Long,
+    val reporterNick: String?,
+    val reporterId: Int?,
+    val offenderId: Int?,
+    val rawText: String,
+    val priority: ReportPriority,
+    val activeEventTitle: String? = null
+)
+
+sealed interface ReportActionCommand {
+    data class CommitText(val text: String, val pressEnter: Boolean = false) : ReportActionCommand
+    data class EnterSpecWithPanel(val targetId: Int, val report: ReportCard) : ReportActionCommand
+    data class DismissReport(val reportId: String) : ReportActionCommand
+}
+
+object ReportActionExecutor {
+    fun buildCommands(report: ReportCard, action: ReportCardAction): List<ReportActionCommand> {
+        val reporterId = report.reporterId ?: return emptyList()
+        val specTargetId = report.offenderId ?: reporterId
+        return when (action) {
+            ReportCardAction.ACCEPT -> listOf(
+                ReportActionCommand.CommitText("/pm $reporterId Приветствую, слежу", pressEnter = true),
+                ReportActionCommand.EnterSpecWithPanel(specTargetId, report)
+            )
+            ReportCardAction.DENY -> listOf(ReportActionCommand.DismissReport(report.id))
+            ReportCardAction.ESCALATE_A -> listOf(
+                ReportActionCommand.CommitText("/a $reporterId Нужна помощь! ${report.rawText}", pressEnter = true)
+            )
+            ReportCardAction.CUSTOM_REPLY -> listOf(
+                ReportActionCommand.CommitText("/pm $reporterId ", pressEnter = false)
+            )
+            ReportCardAction.TRACK_OFFENDER -> {
+                val target = report.offenderId ?: return emptyList()
+                listOf(ReportActionCommand.EnterSpecWithPanel(target, report))
+            }
+        }
+    }
+}
+
+object ReportBus {
+    private val mskZone: ZoneId = ZoneId.of("Europe/Moscow")
+    private var reportsList: List<ReportCard> = emptyList()
+    private var activeEventWindow: EventWindow? = null
+    private var connectedFlag: Boolean = false
+    private val seenHashes = LinkedHashMap<String, Long>()
+    private const val DEDUP_WINDOW_MS = 5_000L
+
+    private val reporterRegex = Regex("""([A-Za-z0-9_]+)\[(\d+)]""")
+    private val offenderRegex = Regex("""(?:ай-?ди|id)\s*(\d+)""", RegexOption.IGNORE_CASE)
+
+    val reports: List<ReportCard> get() = reportsList
+    val activeEvent: EventWindow? get() = activeEventWindow
+    val serviceConnected: Boolean get() = connectedFlag
+
+    fun setConnected(connected: Boolean) {
+        connectedFlag = connected
+    }
+
+    fun updateEvents(events: List<EventWindow>, now: Instant = Instant.now()) {
+        val mskTime = now.atZone(mskZone).toLocalTime()
+        activeEventWindow = events.firstOrNull { evt ->
+            evt.enabled && !mskTime.isBefore(evt.startTime) && !mskTime.isAfter(evt.endTime)
+        }
+    }
+
+    fun ingestRawTexts(texts: List<String>, nowMs: Long = System.currentTimeMillis()) {
+        val it = seenHashes.entries.iterator()
+        while (it.hasNext()) {
+            if (nowMs - it.next().value > DEDUP_WINDOW_MS * 2) it.remove()
+        }
+        val currentEvent = activeEventWindow
+        val additions = mutableListOf<ReportCard>()
+
+        for (raw in texts) {
+            val cleaned = raw.trim().replace(Regex("""\s+"""), " ")
+            if (cleaned.length < 6) continue
+            val lower = cleaned.lowercase()
+            if (lower.startsWith("<adm") || lower.startsWith("[античит-warning]") || lower.startsWith("объявление:")) continue
+
+            val reporterMatch = reporterRegex.find(cleaned)
+            val offenderMatch = offenderRegex.find(cleaned)
+            if (reporterMatch == null && offenderMatch == null && !lower.contains("к-во репорта:")) continue
+
+            val hash = sha256(cleaned)
+            val prev = seenHashes[hash]
+            if (prev != null && nowMs - prev < DEDUP_WINDOW_MS) continue
+            seenHashes[hash] = nowMs
+
+            val reporterId = reporterMatch?.groupValues?.get(2)?.toIntOrNull()
+            val offenderId = offenderMatch?.groupValues?.get(1)?.toIntOrNull()
+            val priority = when {
+                currentEvent != null -> ReportPriority.EVENT_WINDOW
+                offenderId != null -> ReportPriority.OFFENDER_ID
+                else -> ReportPriority.STANDARD
+            }
+
+            additions += ReportCard(
+                id = hash.take(12),
+                timestamp = nowMs,
+                reporterNick = reporterMatch?.groupValues?.get(1),
+                reporterId = reporterId,
+                offenderId = offenderId,
+                rawText = cleaned,
+                priority = priority,
+                activeEventTitle = currentEvent?.title
+            )
+        }
+
+        if (additions.isNotEmpty()) {
+            reportsList = (reportsList + additions)
+                .distinctBy { it.id }
+                .sortedWith(compareBy<ReportCard> { it.priority.ordinal }.thenByDescending { it.timestamp })
+                .take(100)
+        }
+    }
+
+    fun removeReport(id: String) {
+        reportsList = reportsList.filterNot { it.id == id }
+    }
+
+    private fun sha256(input: String): String =
+        MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
 data class ThemePalette(
     val panelBg: Int,
     val panelBorder: Int,
@@ -53,6 +199,10 @@ data class ThemePalette(
 )
 
 class AdminKeyboardService : InputMethodService() {
+
+    companion object {
+        const val ACTION_REPORTS_UPDATED = "com.example.admintools.ACTION_REPORTS_UPDATED"
+    }
 
     private var activeTab: AdminTab? = null
     private var showAdminPanelOverlay: Boolean = false
@@ -76,7 +226,7 @@ class AdminKeyboardService : InputMethodService() {
 
     private val reportReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == EventAccessibilityService.ACTION_REPORTS_UPDATED) {
+            if (intent?.action == ACTION_REPORTS_UPDATED && ::rootContainer.isInitialized) {
                 renderUi()
             }
         }
@@ -96,7 +246,7 @@ class AdminKeyboardService : InputMethodService() {
         loadConfigFromAssets()
         captureClipboardItem()
 
-        val filter = IntentFilter(EventAccessibilityService.ACTION_REPORTS_UPDATED)
+        val filter = IntentFilter(ACTION_REPORTS_UPDATED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(reportReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -117,7 +267,7 @@ class AdminKeyboardService : InputMethodService() {
         return rootContainer
     }
 
-    override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         loadConfigFromAssets()
         captureClipboardItem()
@@ -174,15 +324,7 @@ class AdminKeyboardService : InputMethodService() {
         val keyAccent = shiftLuminance(bg, if (isDark(bg)) 0.24f else -0.22f)
         val keyText = if (isDark(keyBg)) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
         val subText = if (isDark(kb)) Color.parseColor("#94A3B8") else Color.parseColor("#475569")
-        return ThemePalette(
-            panelBg = bg,
-            panelBorder = border,
-            keyboardBg = kb,
-            keyBg = keyBg,
-            keyAccentBg = keyAccent,
-            keyText = keyText,
-            subText = subText
-        )
+        return ThemePalette(bg, border, kb, keyBg, keyAccent, keyText, subText)
     }
 
     private fun isDark(color: Int): Boolean {
@@ -213,7 +355,6 @@ class AdminKeyboardService : InputMethodService() {
         }
 
         shell.addView(buildTopTabBar(scale))
-
         if (specTargetId != null) {
             shell.addView(buildSpecControlBar(scale))
         }
@@ -232,27 +373,24 @@ class AdminKeyboardService : InputMethodService() {
     }
 
     private fun buildTopTabBar(scale: Float): View {
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, dp(6))
         }
 
-        val repCount = ReportBus.reports.value.size
-        val badge = TextView(this).apply {
+        val repCount = ReportBus.reports.size
+        row.addView(TextView(this).apply {
             text = "РЕП. $repCount"
             setTextColor(activeTheme.keyText)
             textSize = 11f * scale
             setPadding(dp(8), dp(6), dp(8), dp(6))
             background = pillDrawable(activeTheme.keyAccentBg, activeTheme.panelBorder)
-        }
-        row.addView(badge, marginParams(end = 6))
+        }, marginParams(end = 6))
 
         AdminTab.entries.forEach { tab ->
             val selected = (tab == AdminTab.ADMIN && showAdminPanelOverlay) || (activeTab == tab)
-            val btn = Button(this).apply {
+            row.addView(Button(this).apply {
                 text = tab.label
                 isAllCaps = false
                 textSize = 11f * scale
@@ -272,8 +410,7 @@ class AdminKeyboardService : InputMethodService() {
                     }
                     renderUi()
                 }
-            }
-            row.addView(btn, marginParams(end = 6))
+            }, marginParams(end = 6))
         }
 
         scroll.addView(row)
@@ -287,14 +424,15 @@ class AdminKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(6))
             background = pillDrawable(Color.parseColor("#1E1B4B"), Color.parseColor("#8B5CF6"))
+            layoutParams = marginParams(bottom = 6)
         }
-        val label = TextView(this).apply {
+        bar.addView(TextView(this).apply {
             text = "СПЕК ID $id"
             setTextColor(Color.WHITE)
             textSize = 12f * scale
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val replyBtn = Button(this).apply {
+        })
+        bar.addView(Button(this).apply {
             text = "Приветствую, "
             isAllCaps = false
             textSize = 11f * scale
@@ -302,8 +440,8 @@ class AdminKeyboardService : InputMethodService() {
                 val repId = specTargetReport?.reporterId ?: id
                 commitCommand("/pm $repId Приветствую, ", pressEnter = false)
             }
-        }
-        val exitBtn = Button(this).apply {
+        }, marginParams(end = 6))
+        bar.addView(Button(this).apply {
             text = "Выйти"
             isAllCaps = false
             textSize = 11f * scale
@@ -313,46 +451,37 @@ class AdminKeyboardService : InputMethodService() {
                 specTargetReport = null
                 renderUi()
             }
-        }
-        bar.addView(label)
-        bar.addView(replyBtn, marginParams(end = 6))
-        bar.addView(exitBtn)
-        return bar.also {
-            (it.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin = dp(6)
-        }
+        })
+        return bar
     }
 
-    private fun buildTabContent(tab: AdminTab, scale: Float): View {
-        return when (tab) {
-            AdminTab.AUTOREPORT -> buildAutoReportPanel(scale)
-            AdminTab.EVENT -> buildEventPanel(scale)
-            AdminTab.TELEPORT -> buildTeleportPanel(scale)
-            AdminTab.QUICK_REPLY -> buildQuickReplyPanel(scale)
-            AdminTab.FAMWAR -> buildFamWarPanel(scale)
-            AdminTab.ADMIN -> buildAdminTabContent(scale)
-        }
+    private fun buildTabContent(tab: AdminTab, scale: Float): View = when (tab) {
+        AdminTab.AUTOREPORT -> buildAutoReportPanel(scale)
+        AdminTab.EVENT -> buildEventPanel(scale)
+        AdminTab.TELEPORT -> buildTeleportPanel(scale)
+        AdminTab.QUICK_REPLY -> buildQuickReplyPanel(scale)
+        AdminTab.FAMWAR -> buildFamWarPanel(scale)
+        AdminTab.ADMIN -> buildAdminTabContent(scale)
     }
 
-    private fun buildAdminTabContent(scale: Float): View {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            addView(TextView(this@AdminKeyboardService).apply {
-                text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%"
-                setTextColor(activeTheme.keyText)
-                textSize = 13f * scale
-            })
-            addView(TextView(this@AdminKeyboardService).apply {
-                val connected = ReportBus.serviceConnected.value
-                text = "Спецвозможности (СОБЫТИЕ): ${if (connected) "активны" else "отключены"}"
-                setTextColor(if (connected) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
-                textSize = 12f * scale
-            })
-        }
+    private fun buildAdminTabContent(scale: Float): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        addView(TextView(this@AdminKeyboardService).apply {
+            text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%"
+            setTextColor(activeTheme.keyText)
+            textSize = 13f * scale
+        })
+        addView(TextView(this@AdminKeyboardService).apply {
+            val connected = ReportBus.serviceConnected
+            text = "Спецвозможности (СОБЫТИЕ): ${if (connected) "активны" else "отключены"}"
+            setTextColor(if (connected) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
+            textSize = 12f * scale
+        })
     }
 
     private fun buildEventPanel(scale: Float): View {
-        val active = ReportBus.activeEvent.value
+        val active = ReportBus.activeEvent
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -370,130 +499,13 @@ class AdminKeyboardService : InputMethodService() {
 
     private fun buildAutoReportPanel(scale: Float): View {
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(250)
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(250))
         }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val reports = ReportBus.reports.value
-
+        val reports = ReportBus.reports
         if (reports.isEmpty()) {
             list.addView(TextView(this).apply {
                 text = "Очередь репортов пуста"
                 setTextColor(activeTheme.subText)
                 textSize = 13f * scale
-                setPadding(dp(8), dp(16), dp(8), dp(16))
-            })
-        } else {
-            reports.take(10).forEach { report ->
-                list.addView(buildReportCard(report, scale))
-            }
-        }
-        scroll.addView(list)
-        return scroll
-    }
-
-    private fun buildReportCard(report: ReportCard, scale: Float): View {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = pillDrawable(activeTheme.keyBg, activeTheme.panelBorder)
-            layoutParams = marginParams(bottom = 8)
-        }
-
-        val header = TextView(this).apply {
-            val nickPart = report.reporterNick?.let { "$it[${report.reporterId ?: "?"}]" } ?: "ID ${report.reporterId ?: "?"}"
-            text = "$nickPart: ${report.rawText}"
-            setTextColor(activeTheme.keyText)
-            textSize = 12f * scale
-        }
-        card.addView(header, marginParams(bottom = 6))
-
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(actionBtn("Принять", Color.parseColor("#16A34A"), scale) {
-            executeReportAction(report, ReportCardAction.ACCEPT)
-        }, weightParams(end = 4))
-        row1.addView(actionBtn("Отказать", Color.parseColor("#DC2626"), scale) {
-            executeReportAction(report, ReportCardAction.DENY)
-        }, weightParams(end = 4))
-        row1.addView(actionBtn("/a", Color.parseColor("#EA580C"), scale) {
-            executeReportAction(report, ReportCardAction.ESCALATE_A)
-        }, weightParams())
-        card.addView(row1, marginParams(bottom = 4))
-
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(actionBtn("Свой ответ", Color.parseColor("#DB2777"), scale) {
-            executeReportAction(report, ReportCardAction.CUSTOM_REPLY)
-        }, weightParams(end = 4))
-        if (report.offenderId != null) {
-            row2.addView(actionBtn("Следить за ${report.offenderId}", Color.parseColor("#9333EA"), scale) {
-                executeReportAction(report, ReportCardAction.TRACK_OFFENDER)
-            }, weightParams())
-        }
-        card.addView(row2)
-        return card
-    }
-
-    private fun executeReportAction(report: ReportCard, action: ReportCardAction) {
-        val commands = ReportActionExecutor.buildCommands(report, action)
-        commands.forEach { cmd ->
-            when (cmd) {
-                is ReportActionCommand.CommitText -> commitCommand(cmd.text, cmd.pressEnter)
-                is ReportActionCommand.EnterSpecWithPanel -> {
-                    specTargetId = cmd.targetId
-                    specTargetReport = cmd.report
-                    commitCommand("/sp ${cmd.targetId}", pressEnter = true)
-                    ReportBus.removeReport(report.id)
-                }
-                is ReportActionCommand.DismissReport -> ReportBus.removeReport(cmd.reportId)
-            }
-        }
-        renderUi()
-    }
-
-    private fun buildQuickReplyPanel(scale: Float): View {
-        val replies = listOf(
-            "Приветствую, слежу",
-            "Приветствую, уточните ID нарушителя",
-            "Приветствую, передал старшим администраторам",
-            "Приветствую, нарушений не выявлено",
-            "Приветствую, игрок уже наказан"
-        )
-        return ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
-            addView(LinearLayout(this@AdminKeyboardService).apply {
-                orientation = LinearLayout.VERTICAL
-                replies.forEach { phrase ->
-                    addView(actionBtn(phrase, activeTheme.keyBg, scale) {
-                        commitCommand(phrase, pressEnter = false)
-                    }, marginParams(bottom = 6))
-                }
-            })
-        }
-    }
-
-    private fun buildFamWarPanel(scale: Float): View {
-        val items = listOf(
-            "FW-01 Начало капта" to "/fw start",
-            "FW-02 Стоп капт" to "/fw stop",
-            "FW-03 Спавн авто" to "/respcar",
-            "FW-04 Слежка за зоной" to "/fw spec"
-        )
-        return ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
-            addView(LinearLayout(this@AdminKeyboardService).apply {
-                orientation = LinearLayout.VERTICAL
-                items.forEach { (title, cmd) ->
-                    addView(actionBtn(title, activeTheme.keyBg, scale) {
-                        commitCommand(cmd, pressEnter = true)
-                    }, marginParams(bottom = 6))
-                }
-            })
-        }
-    }
-
-    private fun buildTeleportPanel(scale: Float): View {
-        val points = listOf(
-            "Церковь" to "/pos 1482.1 -1742.5 13.5",
-            "Мэр
+                setPadding(dp(
