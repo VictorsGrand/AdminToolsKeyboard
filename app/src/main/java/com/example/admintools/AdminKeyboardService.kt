@@ -512,8 +512,398 @@ class AdminKeyboardService : InputMethodService() {
             setPadding(dpPx(8), dpPx(6), dpPx(8), dpPx(6))
             background = pillDrawable(activeTheme.keyAccentBg, activeTheme.panelBorder)
         }, marginLp(end = 6))
-
+    
         AdminTab.entries.forEach { tab ->
             val selected = (tab == AdminTab.ADMIN && showAdminPanelOverlay) || (activeTab == tab)
             row.addView(Button(this).apply {
-    
+                text = tab.label
+                isAllCaps = false
+                textSize = 11f * scale
+                setTextColor(activeTheme.keyText)
+                setPadding(dpPx(10), dpPx(4), dpPx(10), dpPx(4))
+                background = pillDrawable(
+                    if (selected) activeTheme.keyAccentBg else activeTheme.keyBg,
+                    activeTheme.panelBorder
+                )
+                setOnClickListener {
+                    if (tab == AdminTab.ADMIN) {
+                        showAdminPanelOverlay = !showAdminPanelOverlay
+                        activeTab = null
+                    } else {
+                        showAdminPanelOverlay = false
+                        activeTab = if (activeTab == tab) null else tab
+                    }
+                    renderUi()
+                }
+            }, marginLp(end = 6))
+        }
+
+        scroll.addView(row)
+        return scroll
+    }
+
+    private fun buildSpecControlBar(scale: Float): View {
+        val id = specTargetId ?: return View(this)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpPx(8), dpPx(6), dpPx(8), dpPx(6))
+            background = pillDrawable(Color.parseColor("#1E1B4B"), Color.parseColor("#8B5CF6"))
+            layoutParams = marginLp(bottom = 6)
+        }
+        bar.addView(TextView(this).apply {
+            text = "СПЕК ID $id"
+            setTextColor(Color.WHITE)
+            textSize = 12f * scale
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bar.addView(Button(this).apply {
+            text = "Приветствую, "
+            isAllCaps = false
+            textSize = 11f * scale
+            setOnClickListener {
+                val repId = specTargetReport?.reporterId ?: id
+                commitCommand("/pm $repId Приветствую, ", pressEnter = false)
+            }
+        }, marginLp(end = 6))
+        bar.addView(Button(this).apply {
+            text = "Выйти"
+            isAllCaps = false
+            textSize = 11f * scale
+            setOnClickListener {
+                commitCommand("/spoff", pressEnter = true)
+                specTargetId = null
+                specTargetReport = null
+                renderUi()
+            }
+        })
+        return bar
+    }
+
+    private fun buildTabContent(tab: AdminTab, scale: Float): View = when (tab) {
+        AdminTab.AUTOREPORT -> buildAutoReportPanel(scale)
+        AdminTab.EVENT -> buildEventPanel(scale)
+        AdminTab.TELEPORT -> buildTeleportPanel(scale)
+        AdminTab.QUICK_REPLY -> buildQuickReplyPanel(scale)
+        AdminTab.FAMWAR -> buildFamWarPanel(scale)
+        AdminTab.ADMIN -> buildAdminTabContent(scale)
+    }
+
+    private fun buildAdminTabContent(scale: Float): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
+        addView(TextView(this@AdminKeyboardService).apply {
+            text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%"
+            setTextColor(activeTheme.keyText)
+            textSize = 13f * scale
+        })
+        addView(TextView(this@AdminKeyboardService).apply {
+            val connected = ReportBus.serviceConnected
+            text = "Спецвозможности (СОБЫТИЕ): ${if (connected) "активны" else "отключены"}"
+            setTextColor(if (connected) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
+            textSize = 12f * scale
+        })
+    }
+
+    private fun buildEventPanel(scale: Float): View {
+        val active = ReportBus.activeEvent
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
+            addView(TextView(this@AdminKeyboardService).apply {
+                text = if (active != null) {
+                    "Активное окно (МСК): ${active.title}"
+                } else {
+                    "Окно событий (МСК): сейчас нет активного события"
+                }
+                setTextColor(activeTheme.keyText)
+                textSize = 13f * scale
+            })
+        }
+    }
+
+    private fun buildAutoReportPanel(scale: Float): View {
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(250))
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val reports = ReportBus.reports
+        if (reports.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Очередь репортов пуста"
+                setTextColor(activeTheme.subText)
+                textSize = 13f * scale
+                setPadding(dpPx(8), dpPx(16), dpPx(8), dpPx(16))
+            })
+        } else {
+            reports.take(10).forEach { list.addView(buildReportCard(it, scale)) }
+        }
+        scroll.addView(list)
+        return scroll
+    }
+
+    private fun buildReportCard(report: ReportCard, scale: Float): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
+            background = pillDrawable(activeTheme.keyBg, activeTheme.panelBorder)
+            layoutParams = marginLp(bottom = 8)
+        }
+        card.addView(TextView(this).apply {
+            val nickPart = report.reporterNick?.let { "$it[${report.reporterId ?: "?"}]" } ?: "ID ${report.reporterId ?: "?"}"
+            text = "$nickPart: ${report.rawText}"
+            setTextColor(activeTheme.keyText)
+            textSize = 12f * scale
+        }, marginLp(bottom = 6))
+
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(actionBtn("Принять", Color.parseColor("#16A34A"), scale) {
+            executeReportAction(report, ReportCardAction.ACCEPT)
+        }, weightLp(end = 4))
+        row1.addView(actionBtn("Отказать", Color.parseColor("#DC2626"), scale) {
+            executeReportAction(report, ReportCardAction.DENY)
+        }, weightLp(end = 4))
+        row1.addView(actionBtn("/a", Color.parseColor("#EA580C"), scale) {
+            executeReportAction(report, ReportCardAction.ESCALATE_A)
+        }, weightLp())
+        card.addView(row1, marginLp(bottom = 4))
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(actionBtn("Свой ответ", Color.parseColor("#DB2777"), scale) {
+            executeReportAction(report, ReportCardAction.CUSTOM_REPLY)
+        }, weightLp(end = 4))
+        if (report.offenderId != null) {
+            row2.addView(actionBtn("Следить за ${report.offenderId}", Color.parseColor("#9333EA"), scale) {
+                executeReportAction(report, ReportCardAction.TRACK_OFFENDER)
+            }, weightLp())
+        }
+        card.addView(row2)
+        return card
+    }
+
+    private fun buildQuickReplyPanel(scale: Float): View {
+        val replies = listOf(
+            "Приветствую, слежу",
+            "Приветствую, уточните ID нарушителя",
+            "Приветствую, передал старшим администраторам",
+            "Приветствую, нарушений не выявлено",
+            "Приветствую, игрок уже наказан"
+        )
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(220))
+            addView(LinearLayout(this@AdminKeyboardService).apply {
+                orientation = LinearLayout.VERTICAL
+                replies.forEach { phrase ->
+                    addView(actionBtn(phrase, activeTheme.keyBg, scale) {
+                        commitCommand(phrase, pressEnter = false)
+                    }, marginLp(bottom = 6))
+                }
+            })
+        }
+    }
+
+    private fun buildFamWarPanel(scale: Float): View {
+        val items = listOf(
+            "FW-01 Начало капта" to "/fw start",
+            "FW-02 Стоп капт" to "/fw stop",
+            "FW-03 Спавн авто" to "/respcar",
+            "FW-04 Слежка за зоной" to "/fw spec"
+        )
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(220))
+            addView(LinearLayout(this@AdminKeyboardService).apply {
+                orientation = LinearLayout.VERTICAL
+                items.forEach { (title, cmd) ->
+                    addView(actionBtn(title, activeTheme.keyBg, scale) {
+                        commitCommand(cmd, pressEnter = true)
+                    }, marginLp(bottom = 6))
+                }
+            })
+        }
+    }
+
+    private fun buildTeleportPanel(scale: Float): View {
+        val points = listOf(
+            "Церковь" to "/pos 1482.1 -1742.5 13.5",
+            "Мэрия (Gov)" to "/pos 1481.0 -1771.2 18.8",
+            "Вокзал LS" to "/pos 1765.2 -1894.1 13.6",
+            "Лесопилка" to "/pos -524.8 -187.4 78.4"
+        )
+        return ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(220))
+            addView(LinearLayout(this@AdminKeyboardService).apply {
+                orientation = LinearLayout.VERTICAL
+                points.forEach { (name, posCmd) ->
+                    addView(actionBtn("$name ($posCmd)", activeTheme.keyBg, scale) {
+                        commitCommand(posCmd, pressEnter = true)
+                    }, marginLp(bottom = 6))
+                }
+            })
+        }
+    }
+
+    private fun buildClassicKeyboard(scale: Float, alpha: Int): View {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(4), dpPx(6), dpPx(4), dpPx(4))
+            background = GradientDrawable().apply {
+                setColor(withAlphaColor(activeTheme.keyboardBg, alpha))
+                cornerRadius = dpPx(12).toFloat()
+            }
+        }
+
+        val utilityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        utilityRow.addView(
+            keyButton("Буфер", activeTheme.keyAccentBg, scale) {
+                classicMode = if (classicMode == ClassicMode.CLIPBOARD) ClassicMode.RU else ClassicMode.CLIPBOARD
+                renderUi()
+            },
+            marginLp(end = 6)
+        )
+        utilityRow.addView(TextView(this).apply {
+            text = when (classicMode) {
+                ClassicMode.RU -> "RU · 1–0"
+                ClassicMode.EN -> "EN · 1–0"
+                ClassicMode.SYMBOLS -> "?123"
+                ClassicMode.EXTRA_SYMBOLS -> "=\\<"
+                ClassicMode.CLIPBOARD -> "Буфер обмена (${clipboardHistory.size})"
+            }
+            setTextColor(activeTheme.subText)
+            textSize = 11f * scale
+        })
+        container.addView(utilityRow, marginLp(bottom = 6))
+
+        if (classicMode == ClassicMode.CLIPBOARD) {
+            container.addView(buildClipboardView(scale))
+            return container
+        }
+
+        val rows: List<List<String>> = when (classicMode) {
+            ClassicMode.RU -> listOf(
+                listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
+                listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э"),
+                listOf("⇧", "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", "⌫")
+            )
+            ClassicMode.EN -> listOf(
+                listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                listOf("⇧", "z", "x", "c", "v", "b", "n", "m", "⌫")
+            )
+            ClassicMode.SYMBOLS -> listOf(
+                listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+                listOf("@", "#", "£", "_", "&", "-", "+", "(", ")", "/"),
+                listOf("=\\<", "*", "\"", "'", ":", ";", "!", "?", "⌫")
+            )
+            ClassicMode.EXTRA_SYMBOLS -> listOf(
+                listOf("~", "`", "|", "•", "√", "π", "÷", "×", "§", "∆"),
+                listOf("€", "¥", "$", "¢", "^", "°", "=", "{", "}", "\\"),
+                listOf("?123", "%", "©", "®", "™", "✓", "[", "]", "⌫")
+            )
+            ClassicMode.CLIPBOARD -> emptyList()
+        }
+
+        val numSupRow = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        rows.forEachIndexed { idx, rowKeys ->
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            rowKeys.forEachIndexed { kIdx, key ->
+                val sup = if (idx == 0 && (classicMode == ClassicMode.RU || classicMode == ClassicMode.EN) && kIdx < numSupRow.size) {
+                    numSupRow[kIdx]
+                } else null
+                val isSpecial = key in setOf("⇧", "⌫", "=\\<", "?123")
+                rowLayout.addView(
+                    keyButton(
+                        text = key,
+                        bgColor = if (isSpecial) activeTheme.keyAccentBg else activeTheme.keyBg,
+                        scale = scale,
+                        miniTopRight = sup
+                    ) { onClassicKey(key) },
+                    weightLp(end = 3)
+                )
+            }
+            container.addView(rowLayout, marginLp(bottom = 4))
+        }
+
+        val symToggleLabel = if (classicMode == ClassicMode.SYMBOLS || classicMode == ClassicMode.EXTRA_SYMBOLS) "ABC" else "?123"
+        val spaceLabel = if (classicMode == ClassicMode.EN) "English" else "Русский"
+        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bottomRow.addView(
+            keyButton(symToggleLabel, activeTheme.keyAccentBg, scale) {
+                classicMode = if (classicMode == ClassicMode.SYMBOLS || classicMode == ClassicMode.EXTRA_SYMBOLS) {
+                    ClassicMode.RU
+                } else {
+                    ClassicMode.SYMBOLS
+                }
+                renderUi()
+            },
+            marginLp(end = 4)
+        )
+        bottomRow.addView(
+            keyButton("🌐", activeTheme.keyBg, scale) {
+                classicMode = if (classicMode == ClassicMode.EN) ClassicMode.RU else ClassicMode.EN
+                renderUi()
+            },
+            marginLp(end = 4)
+        )
+        bottomRow.addView(
+            keyButton(spaceLabel, activeTheme.keyBg, scale) {
+                currentInputConnection?.commitText(" ", 1)
+            },
+            weightLp(end = 4)
+        )
+        bottomRow.addView(
+            keyButton(".", activeTheme.keyBg, scale) {
+                currentInputConnection?.commitText(".", 1)
+            },
+            marginLp(end = 4)
+        )
+        bottomRow.addView(
+            keyButton("↵", activeTheme.keyAccentBg, scale) { sendEnterKey() }
+        )
+
+        container.addView(bottomRow)
+        return container
+    }
+
+    private fun buildClipboardView(scale: Float): View = ScrollView(this).apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(190))
+        addView(LinearLayout(this@AdminKeyboardService).apply {
+            orientation = LinearLayout.VERTICAL
+            if (clipboardHistory.isEmpty()) {
+                addView(TextView(this@AdminKeyboardService).apply {
+                    text = "Буфер обмена пуст"
+                    setTextColor(activeTheme.subText)
+                    textSize = 12f * scale
+                    setPadding(dpPx(8), dpPx(12), dpPx(8), dpPx(12))
+                })
+            } else {
+                clipboardHistory.forEach { item ->
+                    addView(actionBtn(item, activeTheme.keyBg, scale) {
+                        currentInputConnection?.commitText(item, 1)
+                        classicMode = ClassicMode.RU
+                        renderUi()
+                    }, marginLp(bottom = 6))
+                }
+            }
+        })
+    }
+
+    private fun buildReturnToKeyboardButton(scale: Float): View = Button(this).apply {
+        text = "← Назад к клавиатуре"
+        isAllCaps = false
+        textSize = 12f * scale
+        setTextColor(activeTheme.keyText)
+        background = pillDrawable(activeTheme.keyAccentBg, activeTheme.panelBorder)
+        layoutParams = marginLp(top = 6)
+        setOnClickListener {
+            activeTab = null
+            showAdminPanelOverlay = false
+            renderUi()
+        }
+    }
+}
