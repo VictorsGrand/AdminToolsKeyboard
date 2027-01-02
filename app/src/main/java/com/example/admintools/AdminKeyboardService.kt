@@ -198,6 +198,40 @@ data class ThemePalette(
     val subText: Int
 )
 
+private fun Context.dpPx(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+private fun Context.marginLp(start: Int = 0, top: Int = 0, end: Int = 0, bottom: Int = 0) =
+    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        setMargins(dpPx(start), dpPx(top), dpPx(end), dpPx(bottom))
+    }
+
+private fun Context.weightLp(end: Int = 0) =
+    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+        setMargins(0, 0, dpPx(end), 0)
+    }
+
+private fun Context.pillDrawable(fill: Int, stroke: Int): GradientDrawable = GradientDrawable().apply {
+    setColor(fill)
+    if (stroke != Color.TRANSPARENT) setStroke(dpPx(1), stroke)
+    cornerRadius = dpPx(10).toFloat()
+}
+
+private fun withAlphaColor(color: Int, alpha: Int): Int =
+    Color.argb(max(0, min(255, alpha)), Color.red(color), Color.green(color), Color.blue(color))
+
+private fun parseColorSafe(value: String?, fallback: Int): Int =
+    runCatching { Color.parseColor(value) }.getOrDefault(fallback)
+
+private fun defaultClassicTheme() = ThemePalette(
+    panelBg = Color.parseColor("#0A1024"),
+    panelBorder = Color.parseColor("#3B82F6"),
+    keyboardBg = Color.parseColor("#0E152C"),
+    keyBg = Color.parseColor("#182240"),
+    keyAccentBg = Color.parseColor("#2563EB"),
+    keyText = Color.WHITE,
+    subText = Color.LTGRAY
+)
+
 class AdminKeyboardService : InputMethodService() {
 
     companion object {
@@ -339,6 +373,55 @@ class AdminKeyboardService : InputMethodService() {
         return Color.argb(Color.alpha(color), r, g, b)
     }
 
+    private fun commitCommand(text: String, pressEnter: Boolean) {
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        if (pressEnter) sendEnterKey()
+    }
+
+    private fun sendEnterKey() {
+        val ic = currentInputConnection ?: return
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+    }
+
+    private fun captureClipboardItem() {
+        val clip = clipboardManager.primaryClip ?: return
+        if (clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        clipboardHistory.remove(text)
+        clipboardHistory.addFirst(text)
+        while (clipboardHistory.size > 20) clipboardHistory.removeLast()
+    }
+
+    private fun keyButton(
+        text: String,
+        bgColor: Int,
+        scale: Float,
+        miniTopRight: String? = null,
+        onClick: () -> Unit
+    ): View = Button(this).apply {
+        this.text = if (miniTopRight != null) "$text $miniTopRight" else text
+        isAllCaps = false
+        textSize = 13f * scale
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(dpPx(4), dpPx(8), dpPx(4), dpPx(8))
+        setTextColor(activeTheme.keyText)
+        background = pillDrawable(bgColor, Color.TRANSPARENT)
+        setOnClickListener { onClick() }
+    }
+
+    private fun actionBtn(text: String, bgColor: Int, scale: Float, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 12f * scale
+        setTextColor(Color.WHITE)
+        background = pillDrawable(bgColor, activeTheme.panelBorder)
+        setOnClickListener { onClick() }
+    }
+
     private fun renderUi() {
         rootContainer.removeAllViews()
         val scale = scalePercent / 100f
@@ -346,11 +429,11 @@ class AdminKeyboardService : InputMethodService() {
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
             background = GradientDrawable().apply {
-                setColor(withAlpha(activeTheme.panelBg, alpha))
-                setStroke(dp(2), activeTheme.panelBorder)
-                cornerRadius = dp(14).toFloat()
+                setColor(withAlphaColor(activeTheme.panelBg, alpha))
+                setStroke(dpPx(2), activeTheme.panelBorder)
+                cornerRadius = dpPx(14).toFloat()
             }
         }
 
@@ -376,7 +459,7 @@ class AdminKeyboardService : InputMethodService() {
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(6))
+            setPadding(0, 0, 0, dpPx(6))
         }
 
         val repCount = ReportBus.reports.size
@@ -384,9 +467,9 @@ class AdminKeyboardService : InputMethodService() {
             text = "РЕП. $repCount"
             setTextColor(activeTheme.keyText)
             textSize = 11f * scale
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dpPx(8), dpPx(6), dpPx(8), dpPx(6))
             background = pillDrawable(activeTheme.keyAccentBg, activeTheme.panelBorder)
-        }, marginParams(end = 6))
+        }, marginLp(end = 6))
 
         AdminTab.entries.forEach { tab ->
             val selected = (tab == AdminTab.ADMIN && showAdminPanelOverlay) || (activeTab == tab)
@@ -395,7 +478,7 @@ class AdminKeyboardService : InputMethodService() {
                 isAllCaps = false
                 textSize = 11f * scale
                 setTextColor(activeTheme.keyText)
-                setPadding(dp(10), dp(4), dp(10), dp(4))
+                setPadding(dpPx(10), dpPx(4), dpPx(10), dpPx(4))
                 background = pillDrawable(
                     if (selected) activeTheme.keyAccentBg else activeTheme.keyBg,
                     activeTheme.panelBorder
@@ -410,7 +493,7 @@ class AdminKeyboardService : InputMethodService() {
                     }
                     renderUi()
                 }
-            }, marginParams(end = 6))
+            }, marginLp(end = 6))
         }
 
         scroll.addView(row)
@@ -422,89 +505,12 @@ class AdminKeyboardService : InputMethodService() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dpPx(8), dpPx(6), dpPx(8), dpPx(6))
             background = pillDrawable(Color.parseColor("#1E1B4B"), Color.parseColor("#8B5CF6"))
-            layoutParams = marginParams(bottom = 6)
+            layoutParams = marginLp(bottom = 6)
         }
         bar.addView(TextView(this).apply {
             text = "СПЕК ID $id"
             setTextColor(Color.WHITE)
             textSize = 12f * scale
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        bar.addView(Button(this).apply {
-            text = "Приветствую, "
-            isAllCaps = false
-            textSize = 11f * scale
-            setOnClickListener {
-                val repId = specTargetReport?.reporterId ?: id
-                commitCommand("/pm $repId Приветствую, ", pressEnter = false)
-            }
-        }, marginParams(end = 6))
-        bar.addView(Button(this).apply {
-            text = "Выйти"
-            isAllCaps = false
-            textSize = 11f * scale
-            setOnClickListener {
-                commitCommand("/spoff", pressEnter = true)
-                specTargetId = null
-                specTargetReport = null
-                renderUi()
-            }
-        })
-        return bar
-    }
-
-    private fun buildTabContent(tab: AdminTab, scale: Float): View = when (tab) {
-        AdminTab.AUTOREPORT -> buildAutoReportPanel(scale)
-        AdminTab.EVENT -> buildEventPanel(scale)
-        AdminTab.TELEPORT -> buildTeleportPanel(scale)
-        AdminTab.QUICK_REPLY -> buildQuickReplyPanel(scale)
-        AdminTab.FAMWAR -> buildFamWarPanel(scale)
-        AdminTab.ADMIN -> buildAdminTabContent(scale)
-    }
-
-    private fun buildAdminTabContent(scale: Float): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        addView(TextView(this@AdminKeyboardService).apply {
-            text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%"
-            setTextColor(activeTheme.keyText)
-            textSize = 13f * scale
-        })
-        addView(TextView(this@AdminKeyboardService).apply {
-            val connected = ReportBus.serviceConnected
-            text = "Спецвозможности (СОБЫТИЕ): ${if (connected) "активны" else "отключены"}"
-            setTextColor(if (connected) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
-            textSize = 12f * scale
-        })
-    }
-
-    private fun buildEventPanel(scale: Float): View {
-        val active = ReportBus.activeEvent
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            addView(TextView(this@AdminKeyboardService).apply {
-                text = if (active != null) {
-                    "Активное окно (МСК): ${active.title}"
-                } else {
-                    "Окно событий (МСК): сейчас нет активного события"
-                }
-                setTextColor(activeTheme.keyText)
-                textSize = 13f * scale
-            })
-        }
-    }
-
-    private fun buildAutoReportPanel(scale: Float): View {
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(250))
-        }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val reports = ReportBus.reports
-        if (reports.isEmpty()) {
-            list.addView(TextView(this).apply {
-                text = "Очередь репортов пуста"
-                setTextColor(activeTheme.subText)
-                t
+            la
