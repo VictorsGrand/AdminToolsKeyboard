@@ -422,39 +422,6 @@ class AdminKeyboardService : InputMethodService() {
         setOnClickListener { onClick() }
     }
 
-    private fun renderUi() {
-        rootContainer.removeAllViews()
-        val scale = scalePercent / 100f
-        val alpha = (opacityPercent / 100f * 255f).toInt().coerceIn(0, 255)
-
-        val shell = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
-            background = GradientDrawable().apply {
-                setColor(withAlphaColor(activeTheme.panelBg, alpha))
-                setStroke(dpPx(2), activeTheme.panelBorder)
-                cornerRadius = dpPx(14).toFloat()
-            }
-        }
-
-        shell.addView(buildTopTabBar(scale))
-        if (specTargetId != null) {
-            shell.addView(buildSpecControlBar(scale))
-        }
-
-        when {
-            showAdminPanelOverlay -> shell.addView(buildAdminTabContent(scale))
-            activeTab != null -> shell.addView(buildTabContent(activeTab!!, scale))
-            else -> shell.addView(buildClassicKeyboard(scale, alpha))
-        }
-
-        if (activeTab != null || showAdminPanelOverlay) {
-            shell.addView(buildReturnToKeyboardButton(scale))
-        }
-
-        rootContainer.addView(shell)
-    }
-
     private fun buildTopTabBar(scale: Float): View {
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply {
@@ -513,4 +480,33 @@ class AdminKeyboardService : InputMethodService() {
             text = "СПЕК ID $id"
             setTextColor(Color.WHITE)
             textSize = 12f * scale
-            la
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bar.addView(Button(this).apply {
+            text = "Приветствую, "
+            isAllCaps = false
+            textSize = 11f * scale
+            setOnClickListener {
+                val repId = specTargetReport?.reporterId ?: id
+                commitCommand("/pm $repId Приветствую, ", pressEnter = false)
+            }
+        }, marginLp(end = 6))
+        bar.addView(Button(this).apply {
+            text = "Выйти"
+            isAllCaps = false
+            textSize = 11f * scale
+            setOnClickListener {
+                commitCommand("/spoff", pressEnter = true)
+                specTargetId = null
+                specTargetReport = null
+                renderUi()
+            }
+        })
+        return bar
+    }
+
+    private fun buildAdminTabContent(scale: Float): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
+        addView(TextView(this@AdminKeyboardService).apply {
+            text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%
