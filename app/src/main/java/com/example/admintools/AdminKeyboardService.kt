@@ -422,6 +422,81 @@ class AdminKeyboardService : InputMethodService() {
         setOnClickListener { onClick() }
     }
 
+    private fun executeReportAction(report: ReportCard, action: ReportCardAction) {
+        ReportActionExecutor.buildCommands(report, action).forEach { cmd ->
+            when (cmd) {
+                is ReportActionCommand.CommitText -> commitCommand(cmd.text, cmd.pressEnter)
+                is ReportActionCommand.EnterSpecWithPanel -> {
+                    specTargetId = cmd.targetId
+                    specTargetReport = cmd.report
+                    commitCommand("/sp ${cmd.targetId}", pressEnter = true)
+                    ReportBus.removeReport(report.id)
+                }
+                is ReportActionCommand.DismissReport -> ReportBus.removeReport(cmd.reportId)
+            }
+        }
+        renderUi()
+    }
+
+    private fun onClassicKey(key: String) {
+        when (key) {
+            "⇧" -> {
+                shiftEnabled = !shiftEnabled
+                renderUi()
+            }
+            "⌫" -> currentInputConnection?.deleteSurroundingText(1, 0)
+            "=\\<" -> {
+                classicMode = ClassicMode.EXTRA_SYMBOLS
+                renderUi()
+            }
+            "?123" -> {
+                classicMode = ClassicMode.SYMBOLS
+                renderUi()
+            }
+            else -> {
+                val out = if (shiftEnabled && key.length == 1 && key[0].isLetter()) key.uppercase() else key
+                currentInputConnection?.commitText(out, 1)
+                if (shiftEnabled) {
+                    shiftEnabled = false
+                    renderUi()
+                }
+            }
+        }
+    }
+
+    private fun renderUi() {
+        rootContainer.removeAllViews()
+        val scale = scalePercent / 100f
+        val alpha = (opacityPercent / 100f * 255f).toInt().coerceIn(0, 255)
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
+            background = GradientDrawable().apply {
+                setColor(withAlphaColor(activeTheme.panelBg, alpha))
+                setStroke(dpPx(2), activeTheme.panelBorder)
+                cornerRadius = dpPx(14).toFloat()
+            }
+        }
+
+        shell.addView(buildTopTabBar(scale))
+        if (specTargetId != null) {
+            shell.addView(buildSpecControlBar(scale))
+        }
+
+        when {
+            showAdminPanelOverlay -> shell.addView(buildAdminTabContent(scale))
+            activeTab != null -> shell.addView(buildTabContent(activeTab!!, scale))
+            else -> shell.addView(buildClassicKeyboard(scale, alpha))
+        }
+
+        if (activeTab != null || showAdminPanelOverlay) {
+            shell.addView(buildReturnToKeyboardButton(scale))
+        }
+
+        rootContainer.addView(shell)
+    }
+
     private fun buildTopTabBar(scale: Float): View {
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply {
@@ -441,72 +516,4 @@ class AdminKeyboardService : InputMethodService() {
         AdminTab.entries.forEach { tab ->
             val selected = (tab == AdminTab.ADMIN && showAdminPanelOverlay) || (activeTab == tab)
             row.addView(Button(this).apply {
-                text = tab.label
-                isAllCaps = false
-                textSize = 11f * scale
-                setTextColor(activeTheme.keyText)
-                setPadding(dpPx(10), dpPx(4), dpPx(10), dpPx(4))
-                background = pillDrawable(
-                    if (selected) activeTheme.keyAccentBg else activeTheme.keyBg,
-                    activeTheme.panelBorder
-                )
-                setOnClickListener {
-                    if (tab == AdminTab.ADMIN) {
-                        showAdminPanelOverlay = !showAdminPanelOverlay
-                        activeTab = null
-                    } else {
-                        showAdminPanelOverlay = false
-                        activeTab = if (activeTab == tab) null else tab
-                    }
-                    renderUi()
-                }
-            }, marginLp(end = 6))
-        }
-
-        scroll.addView(row)
-        return scroll
-    }
-
-    private fun buildSpecControlBar(scale: Float): View {
-        val id = specTargetId ?: return View(this)
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpPx(8), dpPx(6), dpPx(8), dpPx(6))
-            background = pillDrawable(Color.parseColor("#1E1B4B"), Color.parseColor("#8B5CF6"))
-            layoutParams = marginLp(bottom = 6)
-        }
-        bar.addView(TextView(this).apply {
-            text = "СПЕК ID $id"
-            setTextColor(Color.WHITE)
-            textSize = 12f * scale
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        bar.addView(Button(this).apply {
-            text = "Приветствую, "
-            isAllCaps = false
-            textSize = 11f * scale
-            setOnClickListener {
-                val repId = specTargetReport?.reporterId ?: id
-                commitCommand("/pm $repId Приветствую, ", pressEnter = false)
-            }
-        }, marginLp(end = 6))
-        bar.addView(Button(this).apply {
-            text = "Выйти"
-            isAllCaps = false
-            textSize = 11f * scale
-            setOnClickListener {
-                commitCommand("/spoff", pressEnter = true)
-                specTargetId = null
-                specTargetReport = null
-                renderUi()
-            }
-        })
-        return bar
-    }
-
-    private fun buildAdminTabContent(scale: Float): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dpPx(8), dpPx(8), dpPx(8), dpPx(8))
-        addView(TextView(this@AdminKeyboardService).apply {
-            text = "Уровень: $adminLevel | Масштаб: $scalePercent% | Прозрачность: $opacityPercent%
+    
