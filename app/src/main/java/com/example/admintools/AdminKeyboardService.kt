@@ -722,25 +722,80 @@ class AdminKeyboardService : InputMethodService() {
         }
     }
 
-    private fun buildTeleportPanel(scale: Float): View {
+        private fun buildTeleportPanel(scale: Float): View {
         val points = listOf(
             "Церковь" to "/pos 1482.1 -1742.5 13.5",
             "Мэрия (Gov)" to "/pos 1481.0 -1771.2 18.8",
             "Вокзал LS" to "/pos 1765.2 -1894.1 13.6",
-            "Лесопилка" to "/pos -524.8 -187.4 78.4"
+            "Лесопилка" to "/pos -524.8 -187.4 78.4",
+            "Спавн" to "/pos 1154.2 -1770.5 16.6",
+            "Больница" to "/pos 2032.4 -1415.2 17.1"
         )
-        return ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpPx(220))
-            addView(LinearLayout(this@AdminKeyboardService).apply {
-                orientation = LinearLayout.VERTICAL
-                points.forEach { (name, posCmd) ->
-                    addView(actionBtn("$name ($posCmd)", activeTheme.keyBg, scale) {
-                        commitCommand(posCmd, pressEnter = true)
-                    }, marginLp(bottom = 6))
-                }
-            })
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dpPx(220)
+            )
         }
+
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(4), dpPx(6), dpPx(4), dpPx(4))
+        }
+
+        points.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dpPx(8)
+                }
+            }
+
+            pair.forEachIndexed { index, (name, posCmd) ->
+                val btn = Button(this).apply {
+                    text = name
+                    isAllCaps = false
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    textSize = 12.5f * scale
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setPadding(dpPx(10), dpPx(12), dpPx(10), dpPx(12))
+                    background = pillDrawable(
+                        Color.parseColor("#131C3A"),
+                        Color.parseColor("#3B82F6")
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
+                    ).apply {
+                        if (pair.size == 2 && index == 0) rightMargin = dpPx(8)
+                    }
+                    setOnClickListener {
+                        commitCommand(posCmd, pressEnter = true)
+                    }
+                }
+                row.addView(btn)
+            }
+
+            if (pair.size == 1) {
+                row.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
+                })
+            }
+
+            grid.addView(row)
+        }
+
+        scroll.addView(grid)
+        return scroll
     }
+
 
     private fun buildClassicKeyboard(scale: Float, alpha: Int): View {
         val container = LinearLayout(this).apply {
